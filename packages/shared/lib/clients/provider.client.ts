@@ -8,6 +8,7 @@ import { isTokenExpired, makeUrl, parseTokenExpirationDate } from '../utils/util
 
 import type { Config as ProviderConfig } from '../models/index.js';
 import type {
+    AllAuthCredentials,
     AuthorizationTokenResponse,
     ConnectionConfig,
     DBConnectionDecrypted,
@@ -224,34 +225,8 @@ class ProviderClient {
 
     public async introspectedTokenExpired(config: ProviderConfig, connection: DBConnectionDecrypted): Promise<boolean> {
         const { credentials } = connection;
-        const isOAuth2 = credentials.type === 'OAUTH2';
-        const isTwoStep = credentials.type === 'TWO_STEP';
-        const isOAuth2CC = credentials.type === 'OAUTH2_CC';
-
-        if (!isOAuth2 && !isTwoStep && !isOAuth2CC) {
-            throw new NangoError('wrong_credentials_type');
-        }
-
-        const accessToken = isOAuth2 ? credentials.access_token : credentials.token;
-        if (!accessToken) {
-            throw new NangoError('access_token_missing');
-        }
-
+        const { accessToken, clientId, clientSecret } = this.resolveByType(credentials, config);
         const connectionConfig = connection.connection_config as Record<string, string>;
-        let clientId = config.oauth_client_id;
-        let clientSecret = config.oauth_client_secret;
-
-        if (isTwoStep) {
-            clientId = credentials['clientId'];
-            clientSecret = credentials['clientSecret'];
-        } else if (isOAuth2CC) {
-            clientId = credentials['client_id'];
-            clientSecret = credentials['client_secret'];
-        }
-
-        if (!clientId || !clientSecret) {
-            throw new NangoError('client_credentials_missing');
-        }
 
         switch (config.provider) {
             case 'salesforce':
@@ -262,6 +237,34 @@ class ProviderClient {
                 return this.introspectedSalesforceTokenExpired(accessToken, clientId, clientSecret, connectionConfig);
             default:
                 throw new NangoError('unknown_provider_client');
+        }
+    }
+
+    private resolveByType(credentials: AllAuthCredentials, config: ProviderConfig): { accessToken: string; clientId: string; clientSecret: string } {
+        switch (credentials.type) {
+            case 'OAUTH2':
+                if (!credentials.access_token) {
+                    throw new NangoError('access_token_missing');
+                }
+                return { accessToken: credentials.access_token, clientId: config.oauth_client_id, clientSecret: config.oauth_client_secret };
+            case 'TWO_STEP':
+                if (!credentials.token) {
+                    throw new NangoError('access_token_missing');
+                }
+                if (!credentials['clientId'] || !credentials['clientSecret']) {
+                    throw new NangoError('client_credentials_missing');
+                }
+                return { accessToken: credentials.token, clientId: credentials['clientId'], clientSecret: credentials['clientSecret'] };
+            case 'OAUTH2_CC':
+                if (!credentials.token) {
+                    throw new NangoError('access_token_missing');
+                }
+                if (!credentials.client_id || !credentials.client_secret) {
+                    throw new NangoError('client_credentials_missing');
+                }
+                return { accessToken: credentials.token, clientId: credentials.client_id, clientSecret: credentials.client_secret };
+            default:
+                throw new NangoError('wrong_credentials_type');
         }
     }
 
